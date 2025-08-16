@@ -1,37 +1,59 @@
--- NOCLIP SCRIPT COM TEAM CHECK
--- Versão: 2.0 | Para uso autorizado em testes
--- Configurações atuais: Speed=1.2x, TeamCheck=disabled, Key=V
+-- NOCLIP SCRIPT COM TEAM CHECK PARA ROBLOX
+-- Versão: 3.0 | Para uso autorizado em testes
+-- Configurações: Speed=1x, TeamCheck=disabled, Key=V
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
 
 -- Configurações
 local Config = {
-    Speed = 1.2,
-    Key = Enum.KeyCode.V,
+    Speed = 1,
+    KeyCode = Enum.KeyCode.V,
     TeamCheck = "disabled",
-    Active = false
+    Active = false,
+    LastDetectionTime = {}
 }
 
 -- Variáveis do sistema
+local Flying = false
 local NoclipConnection
 local BodyVelocity
+local BodyPosition  
 local BodyAngularVelocity
-local Flying = false
+local DetectionConnection
+
+-- Função para criar notificação no chat
+local function Notify(message, color)
+    color = color or Color3.fromRGB(255, 255, 255)
+    print("🎮 NOCLIP: " .. message)
+    
+    -- Tenta mostrar notificação visual se possível
+    pcall(function()
+        local StarterGui = game:GetService("StarterGui")
+        StarterGui:SetCore("ChatMakeSystemMessage", {
+            Text = "[NOCLIP] " .. message,
+            Color = color,
+            Font = Enum.Font.GothamBold,
+            FontSize = Enum.FontSize.Size18
+        })
+    end)
+end
 
 -- Função para verificar se deve detectar o jogador baseado na equipe
 local function ShouldDetectPlayer(player)
+    if not player or not player.Parent then return false end
+    
     if Config.TeamCheck == "disabled" then
-        return true
+        return false
     elseif Config.TeamCheck == "same-team" then
-        return player.Team == LocalPlayer.Team
+        return player.Team and LocalPlayer.Team and player.Team == LocalPlayer.Team
     elseif Config.TeamCheck == "different-team" then
-        return player.Team ~= LocalPlayer.Team
+        return player.Team and LocalPlayer.Team and player.Team ~= LocalPlayer.Team
     elseif Config.TeamCheck == "all" then
         return true
     end
@@ -40,22 +62,54 @@ end
 
 -- Função para detectar outros players usando noclip
 local function DetectNoclipUsers()
+    local currentTime = tick()
+    
     for _, player in pairs(Players:GetPlayers()) do
         if player ~= LocalPlayer and player.Character and ShouldDetectPlayer(player) then
             local humanoidRootPart = player.Character:FindFirstChild("HumanoidRootPart")
-            if humanoidRootPart then
-                local velocity = humanoidRootPart.Velocity
+            local humanoid = player.Character:FindFirstChild("Humanoid")
+            
+            if humanoidRootPart and humanoid then
+                local velocity = humanoidRootPart.AssemblyLinearVelocity or humanoidRootPart.Velocity or Vector3.new(0,0,0)
                 local speed = velocity.Magnitude
+                local position = humanoidRootPart.Position
                 
-                -- Detecta movimento suspeito (muito rápido ou através de objetos)
-                if speed > 50 then -- Velocidade suspeita
-                    print("⚠️ DETECÇÃO: " .. player.Name .. " movendo-se a " .. math.floor(speed) .. " studs/s")
+                -- Cooldown para evitar spam (5 segundos por player)
+                local lastTime = Config.LastDetectionTime[player.Name] or 0
+                if currentTime - lastTime < 5 then
+                    continue
                 end
                 
-                -- Verifica colisão com paredes
-                local raycast = workspace:Raycast(humanoidRootPart.Position, velocity.Unit * 10)
-                if not raycast and speed > 10 then
-                    print("🔍 POSSÍVEL NOCLIP: " .. player.Name .. " pode estar usando noclip")
+                -- Detecta velocidade suspeita
+                if speed > 60 and humanoid.Health > 0 then
+                    Config.LastDetectionTime[player.Name] = currentTime
+                    Notify("SUSPEITO: " .. player.Name .. " velocidade " .. math.floor(speed) .. " studs/s", Color3.fromRGB(255, 165, 0))
+                end
+                
+                -- Detecta atravessar paredes (raycast)
+                if speed > 20 then
+                    local raycastParams = RaycastParams.new()
+                    raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+                    raycastParams.FilterDescendantsInstances = {player.Character}
+                    
+                    local rayDirection = velocity.Unit * 5
+                    if rayDirection.Magnitude > 0 then
+                        local rayResult = workspace:Raycast(position, rayDirection, raycastParams)
+                        
+                        if rayResult and rayResult.Instance then
+                            local hitPart = rayResult.Instance
+                            if hitPart.CanCollide and not hitPart.Parent:FindFirstChild("Humanoid") then
+                                Config.LastDetectionTime[player.Name] = currentTime
+                                Notify("NOCLIP DETECTADO: " .. player.Name .. " atravessando " .. hitPart.Name, Color3.fromRGB(255, 0, 0))
+                            end
+                        end
+                    end
+                end
+                
+                -- Detecta Y position muito alto ou baixo
+                if position.Y > 1000 or position.Y < -500 then
+                    Config.LastDetectionTime[player.Name] = currentTime
+                    Notify("POSIÇÃO SUSPEITA: " .. player.Name .. " em Y: " .. math.floor(position.Y), Color3.fromRGB(255, 100, 100))
                 end
             end
         end
@@ -65,89 +119,133 @@ end
 -- Função para ativar o noclip
 local function StartFlying()
     local character = LocalPlayer.Character
-    if not character then return end
+    if not character then 
+        Notify("Erro: Personagem não encontrado", Color3.fromRGB(255, 0, 0))
+        return 
+    end
     
     local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character:FindFirstChild("Humanoid")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
     
-    if not humanoidRootPart or not humanoid then return end
+    if not humanoidRootPart or not humanoid then 
+        Notify("Erro: HumanoidRootPart não encontrado", Color3.fromRGB(255, 0, 0))
+        return 
+    end
     
     Flying = true
     
-    -- Cria BodyVelocity para controle de movimento
+    -- Remove objetos antigos se existirem
+    if BodyVelocity then BodyVelocity:Destroy() end
+    if BodyPosition then BodyPosition:Destroy() end
+    if BodyAngularVelocity then BodyAngularVelocity:Destroy() end
+    
+    -- Cria BodyVelocity
     BodyVelocity = Instance.new("BodyVelocity")
-    BodyVelocity.MaxForce = Vector3.new(4000, 4000, 4000)
+    BodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
     BodyVelocity.Velocity = Vector3.new(0, 0, 0)
     BodyVelocity.Parent = humanoidRootPart
     
-    -- Cria BodyAngularVelocity para controle de rotação
+    -- Cria BodyAngularVelocity
     BodyAngularVelocity = Instance.new("BodyAngularVelocity")
-    BodyAngularVelocity.MaxTorque = Vector3.new(4000, 4000, 4000)
+    BodyAngularVelocity.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
     BodyAngularVelocity.AngularVelocity = Vector3.new(0, 0, 0)
     BodyAngularVelocity.Parent = humanoidRootPart
     
-    -- Remove colisão
+    -- Desativa colisões
     for _, part in pairs(character:GetDescendants()) do
-        if part:IsA("BasePart") then
+        if part:IsA("BasePart") and part ~= humanoidRootPart then
             part.CanCollide = false
         end
     end
     
-    -- Conexão do movimento
+    -- Conexão principal do movimento
     NoclipConnection = RunService.Heartbeat:Connect(function()
-        if not Flying then return end
+        if not Flying or not humanoidRootPart.Parent then return end
         
         local moveVector = Vector3.new(0, 0, 0)
         local camera = workspace.CurrentCamera
-        local cameraCFrame = camera.CFrame
         
-        -- Controles de movimento
+        if not camera then return end
+        
+        -- Calcula direção baseada na câmera
+        local cameraCFrame = camera.CFrame
+        local forwardVector = cameraCFrame.LookVector
+        local rightVector = cameraCFrame.RightVector
+        local upVector = Vector3.new(0, 1, 0)
+        
+        -- Controles WASD
         if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-            moveVector = moveVector + cameraCFrame.LookVector
+            moveVector = moveVector + forwardVector
         end
         if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-            moveVector = moveVector - cameraCFrame.LookVector
+            moveVector = moveVector - forwardVector
         end
         if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-            moveVector = moveVector - cameraCFrame.RightVector
+            moveVector = moveVector - rightVector
         end
         if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-            moveVector = moveVector + cameraCFrame.RightVector
+            moveVector = moveVector + rightVector
         end
+        
+        -- Controles verticais
         if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-            moveVector = moveVector + Vector3.new(0, 1, 0)
+            moveVector = moveVector + upVector
         end
-        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
-            moveVector = moveVector - Vector3.new(0, 1, 0)
-        end
-        
-        -- Aplica velocidade
-        if BodyVelocity then
-            BodyVelocity.Velocity = moveVector * (Config.Speed * 16)
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift) then
+            moveVector = moveVector - upVector
         end
         
-        -- Detecta outros usuários a cada segundo
-        if tick() % 1 < 0.02 then -- Aproximadamente 1 vez por segundo
-            DetectNoclipUsers()
+        -- Aplica movimento
+        if moveVector.Magnitude > 0 then
+            moveVector = moveVector.Unit
+            BodyVelocity.Velocity = moveVector * (Config.Speed * 50)
+        else
+            BodyVelocity.Velocity = Vector3.new(0, 0, 0)
         end
+        
+        -- Mantém rotação estável
+        BodyAngularVelocity.AngularVelocity = Vector3.new(0, 0, 0)
     end)
     
-    print("✅ Noclip ativado! Velocidade: " .. Config.Speed .. "x")
-    print("📋 Team Check: " .. Config.TeamCheck)
+    -- Inicia detecção se ativada
+    if Config.TeamCheck ~= "disabled" then
+        DetectionConnection = RunService.Heartbeat:Connect(function()
+            if tick() % 2 < 0.1 then -- A cada 2 segundos
+                DetectNoclipUsers()
+            end
+        end)
+    end
+    
+    Notify("Noclip ATIVADO! Velocidade: " .. Config.Speed .. "x", Color3.fromRGB(0, 255, 0))
+    if Config.TeamCheck ~= "disabled" then
+        Notify("Detecção ativa: " .. Config.TeamCheck, Color3.fromRGB(0, 255, 255))
+    end
 end
 
 -- Função para desativar o noclip
 local function StopFlying()
     Flying = false
     
+    -- Desconecta loops
     if NoclipConnection then
         NoclipConnection:Disconnect()
         NoclipConnection = nil
     end
     
+    if DetectionConnection then
+        DetectionConnection:Disconnect()
+        DetectionConnection = nil
+    end
+    
+    -- Remove objetos de movimento
     if BodyVelocity then
         BodyVelocity:Destroy()
         BodyVelocity = nil
+    end
+    
+    if BodyPosition then
+        BodyPosition:Destroy()
+        BodyPosition = nil
     end
     
     if BodyAngularVelocity then
@@ -155,7 +253,7 @@ local function StopFlying()
         BodyAngularVelocity = nil
     end
     
-    -- Restaura colisão
+    -- Restaura colisões
     local character = LocalPlayer.Character
     if character then
         for _, part in pairs(character:GetDescendants()) do
@@ -165,10 +263,10 @@ local function StopFlying()
         end
     end
     
-    print("❌ Noclip desativado")
+    Notify("Noclip DESATIVADO", Color3.fromRGB(255, 100, 100))
 end
 
--- Toggle do noclip
+-- Toggle function
 local function ToggleNoclip()
     if Flying then
         StopFlying()
@@ -181,24 +279,33 @@ end
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     
-    if input.KeyCode == Config.Key then
+    if input.KeyCode == Config.KeyCode then
         ToggleNoclip()
     end
 end)
 
--- Detecta quando o personagem respawna
-LocalPlayer.CharacterAdded:Connect(function()
-    wait(1) -- Aguarda o personagem carregar completamente
+-- Auto-reinicia quando personagem respawna
+LocalPlayer.CharacterAdded:Connect(function(character)
+    task.wait(1) -- Aguarda carregar
     if Config.Active then
         StartFlying()
     end
 end)
 
--- Inicia automaticamente se configurado
+-- Player deixa o jogo - limpa detecção
+Players.PlayerRemoving:Connect(function(player)
+    if Config.LastDetectionTime[player.Name] then
+        Config.LastDetectionTime[player.Name] = nil
+    end
+end)
+
+-- Inicialização
+task.wait(1)
 if Config.Active and LocalPlayer.Character then
     StartFlying()
 end
 
-print("🚀 Script Noclip com Team Check carregado!")
-print("⌨️ Pressione '" .. Config.Key.name .. "' para alternar")
-print("🎯 Modo de detecção: " .. Config.TeamCheck)
+Notify("🚀 Script carregado! Tecla: " .. Config.KeyCode.Name, Color3.fromRGB(0, 200, 255))
+if Config.TeamCheck ~= "disabled" then
+    Notify("🎯 Modo detecção: " .. Config.TeamCheck, Color3.fromRGB(255, 255, 0))
+end
